@@ -55,12 +55,12 @@ export function render(root, ctx) {
     <p class="lead">${left === null ? 'Bez denního cíle.' : left >= 0 ? `Zbývá ${fmt(left)} kcal.` : `O ${fmt(-left)} kcal přes cíl.`}</p>
     <dl class="macro"><div><dt>Bílkoviny</dt><dd>${fmt(sum.p)}${proteinGoal ? ` z ${fmt(proteinGoal)}` : ''} g</dd></div><div><dt>Sacharidy</dt><dd>${fmt(sum.c)} g</dd></div><div><dt>Tuky</dt><dd>${fmt(sum.f)} g</dd></div></dl>
     <ul class="rows">${MEALS.map(m => { const e = entries.filter(x => x.meal === m.id); return `<li><i class="sw ${m.id}"></i><button class="grow" data-a="food"><b>${m.name}</b><span>${e.length ? esc(e.map(x => x.name).join(', ')) : 'Nic zapsaného'}</span></button><em>${e.length ? fmt(sumNutr(e).kcal) + ' kcal' : ''}</em>${iconBtn('plus', `Přidat: ${m.name}`, `data-a="add" data-m="${m.id}"`)}</li>` }).join('')}</ul></section>
-  <section class="w split"><div><h2>Trénink</h2>${work.length ? `<ul class="rows">${work.map(w => { const n = (w.exercises || []).reduce((a, e) => a + doneSets(e.sets).length, 0); return `<li><button class="grow" data-a="workout" data-id="${esc(w.id)}"><b>${esc((w.exercises || []).map(e => e.name).join(', ') || 'Rozepsaný trénink')}</b><span>${plural(n, 'série', 'série', 'sérií')}${(w.exercises || []).map(e => topSet(e.sets)).filter(t => t?.kg).length ? `, nejvíc ${fmt(Math.max(...w.exercises.map(e => topSet(e.sets)?.kg || 0)), 2)} kg` : ''}</span></button></li>` }).join('')}</ul>` : '<p class="muted">Tenhle den žádný trénink.</p>'}
+  <section class="w split"><div><h2>Trénink</h2>${work.length ? `<ul class="rows">${work.map(w => { const n = (w.exercises || []).reduce((a, e) => a + doneSets(e.sets).length, 0); return `<li><button class="grow" data-a="workout" data-id="${esc(w.id)}"><b>${esc(w.plan || (w.exercises || []).map(e => e.name).join(', ') || 'Rozepsaný trénink')}</b><span>${plural(n, 'série', 'série', 'sérií')}${(w.exercises || []).map(e => topSet(e.sets)).filter(t => t?.kg).length ? `, nejvíc ${fmt(Math.max(...w.exercises.map(e => topSet(e.sets)?.kg || 0)), 2)} kg` : ''}</span></button></li>` }).join('')}</ul>` : '<p class="muted">Tenhle den žádný trénink.</p>'}
     <button class="btn" data-a="workout">${icon('plus')}Zapsat trénink</button></div>
     <div><h2>Fotka</h2><p class="muted">${s.photos.some(p => p.date === day) ? 'Pro tenhle den už fotku máš.' : 'Foť ve stejném světle a póze, pak se dobře porovnává.'}</p><button class="btn" data-a="photo">${icon('plus')}Přidat fotku</button></div></section>`
   bind(root, {
     weight: () => openWeight(ctx, now ? now.date : day), goals: () => openGoals(ctx), food: () => ctx.go('food'),
     add: d => openPicker(ctx, d.m, day), photo: () => openUpload(ctx, day),
-    workout: d => openWorkout(ctx, s.workouts.find(w => w.id === d.id), day),
+    workout: d => d.id ? openWorkout(ctx, s.workouts.find(w => w.id === d.id), day) : ctx.go('training'),
   })
 }

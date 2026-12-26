@@ -1,4 +1,5 @@
-import {localDate, parseNum, lastPerformance, doneSets, topSet, searchFoods} from './calc.js'
+import {localDate, parseNum, doneSets, topSet, searchFoods} from './calc.js'
+import {allPlans, isReady, startPlan, planFrom, sameExercises, lastFor, lastDone} from './plans.js'
 import {esc, fmt, dm, longDate, icon, iconBtn, field, openDialog, run, bind, plural, toast, Invalid} from './ui.js'
 import {errorText, newId} from './store.js'
 
@@ -20,7 +21,7 @@ const draft = {
 }
 export function offerDraft(ctx) {
   const w = draft.get()
-  if (w?.id) toast('Poslední trénink se nestihl uložit.', {label: 'Otevřít', action: () => openWorkout(ctx, w, w.date, true), ms: 20000})
+  if (w?.id) toast('Poslední trénink se nestihl uložit.', {label: 'Otevřít', action: () => openWorkout(ctx, w, w.date, {unsaved: true}), ms: 20000})
 }
 
 function pickExercise(ctx, done) {
@@ -44,35 +45,38 @@ function pickExercise(ctx, done) {
   })
 }
 
-export function openWorkout(ctx, workout, date, unsaved = false) {
+/** plan: tréninkový den, ze kterého se předvyplní cviky nového tréninku. */
+export function openWorkout(ctx, workout, date, {unsaved = false, plan} = {}) {
   const {store} = ctx
-  const w = workout ? structuredClone({id: workout.id, date: workout.date, exercises: workout.exercises || []}) : {id: newId(), date, exercises: []}
+  const w = workout ? structuredClone({...workout, exercises: workout.exercises || []}) : {id: newId(), date, exercises: [], ...(plan && startPlan(plan))}
   let timer, inflight = null, dirty = unsaved && !!w.exercises.length, bad = new Set()
   const status = t => { const el = api.el.querySelector('.st'); if (el) el.textContent = t }
   const flush = async () => {
     clearTimeout(timer); if (!dirty) return inflight
     dirty = false; status('Ukládám…')
-    const job = inflight = store.save('workouts', w.id, {date: w.date, exercises: structuredClone(w.exercises)})
+    const job = inflight = store.save('workouts', w.id, (({id, ...data}) => structuredClone(data))(w))
     try { await job; if (!dirty) { draft.set(null); status('Uloženo') } }
     catch (e) { dirty = true; status('Neuloženo'); throw e } finally { if (inflight === job) inflight = null }
   }
   const change = () => { dirty = true; draft.set(w); status('Ukládám…'); clearTimeout(timer); timer = setTimeout(() => flush().catch(e => api.error(errorText(e))), 700) }
   const hide = () => { if (document.visibilityState === 'hidden') flush().catch(() => {}) }
+  const day = () => w.planId && allPlans(store.state.plans).find(p => p.id === w.planId)
   const draw = focus => {
     api.body.querySelector('.ex').innerHTML = w.exercises.map((x, i) => {
-      const last = lastPerformance(store.state.workouts, x.exId, w.date, w.id)
+      const last = lastFor(store.state.workouts, w.planId, x.exId, w.date, w.id)
       return `<section class="exo"><div class="head"><h3>${esc(x.name)}</h3>${iconBtn('trash', `Odebrat ${x.name}`, `data-a="delEx" data-i="${i}"`)}</div>
       ${last ? `<p class="muted">Minule ${dm(last.date)}: ${last.sets.map(setText).join(', ')}</p>` : '<p class="muted">Zatím bez minulého výkonu.</p>'}
       ${x.sets.map((s, j) => { const h = last?.sets[j] || last?.sets.at(-1); const c = (k, v, l, hint) => `<span class="in"><input id="s-${i}-${j}-${k}" data-i="${i}" data-j="${j}" data-k="${k}" inputmode="${k === 'kg' ? 'decimal' : 'numeric'}" autocomplete="off" aria-label="${esc(x.name)}, série ${j + 1}, ${l}" value="${v == null ? '' : String(v).replace('.', ',')}" placeholder="${hint == null ? '' : String(hint).replace('.', ',')}"><em>${k === 'kg' ? 'kg' : 'opak.'}</em></span>`
         return `<div class="set"><b>${j + 1}.</b>${c('reps', s.reps, 'opakování', h?.reps)}${c('kg', s.kg, 'kila', h?.kg)}${iconBtn('x', `Smazat sérii ${j + 1}`, `data-a="delSet" data-i="${i}" data-j="${j}"`)}</div>` }).join('')}
-      <button type="button" class="btn" data-a="addSet" data-i="${i}">${icon(x.sets.length ? 'repeat' : 'plus')}${x.sets.length ? 'Zopakovat sérii' : 'Přidat sérii'}</button></section>`
+      <button type="button" class="btn" data-a="addSet" data-i="${i}">${icon(x.sets.at(-1)?.reps ? 'repeat' : 'plus')}${x.sets.at(-1)?.reps ? 'Zopakovat sérii' : 'Přidat sérii'}</button></section>`
     }).join('')
+    const p = day(), b = api.body.querySelector('[data-a=toPlan]'); b.hidden = !p || !w.exercises.length || sameExercises(p.exercises, w.exercises); if (p) b.textContent = `Uložit cviky i do dne ${p.name}`
     if (focus) document.getElementById(focus)?.focus()
   }
   const api = openDialog({
-    title: workout ? 'Trénink' : 'Nový trénink', submit: 'Hotovo', wide: true,
+    title: w.plan || (workout ? 'Trénink' : 'Nový trénink'), submit: 'Hotovo', wide: true,
     extra: '<span class="st muted" role="status"></span>',
-    html: field('Datum', 'date', w.date, {type: 'date', attrs: `max="${localDate()}"`}) + `<div class="ex"></div><button type="button" class="btn" data-a="addEx">${icon('plus')}Přidat cvik</button><p class="muted">U cviků s vlastní vahou nech kila prázdná.</p>`,
+    html: field('Datum', 'date', w.date, {type: 'date', attrs: `max="${localDate()}"`}) + `<div class="ex"></div><button type="button" class="btn" data-a="addEx">${icon('plus')}Přidat cvik</button><button type="button" class="btn txt" data-a="toPlan" hidden></button><p class="muted">U cviků s vlastní vahou nech kila prázdná.</p>`,
     async beforeClose() { if (bad.size) { api.error('Oprav červeně označená čísla.'); return false } await flush(); document.removeEventListener('visibilitychange', hide) },
     async onSubmit() {
       if (bad.size) throw new Invalid('Oprav červeně označená čísla.')
@@ -95,19 +99,58 @@ export function openWorkout(ctx, workout, date, unsaved = false) {
     delEx: structural(d => { w.exercises.splice(+d.i, 1) }),
     addSet: structural(d => { const s = w.exercises[d.i].sets; s.push(s.length ? {...s.at(-1)} : {reps: null, kg: null}); return `s-${d.i}-${s.length - 1}-reps` }),
     delSet: structural(d => { w.exercises[d.i].sets.splice(+d.j, 1) }),
+    async toPlan(_, b) {
+      const {id, ...p} = day(); b.disabled = true
+      try { await store.save('plans', id, {...p, exercises: planFrom(w.exercises)}); b.hidden = true; status(`Cviky uložené do dne ${p.name}`) } catch (e) { api.error(errorText(e)) } finally { b.disabled = false }
+    },
   })
   draw(); if (unsaved && w.exercises.length) change()
+}
+
+const MAX_SETS = 12
+/** Nastavení tréninkového dne: název, cviky, jejich pořadí a počet sérií. */
+export function openPlan(ctx, plan) {
+  const {store} = ctx, {id, ...old} = structuredClone(plan || {id: newId(), name: '', order: Date.now(), exercises: []}), ex = old.exercises
+  let touched = false, warned = false
+  const draw = () => {
+    api.body.querySelector('.ex').innerHTML = ex.map((x, i) => `<section class="exo"><div class="head"><h3>${esc(x.name)}</h3>${iconBtn('trash', `Odebrat ${x.name}`, `data-a="del" data-i="${i}"`)}</div>
+      <div class="step">${iconBtn('minus', `${x.name}: ubrat sérii`, `data-a="less" data-i="${i}" ${x.sets <= 1 ? 'disabled' : ''}`)}<b class="cnt" aria-live="polite">${plural(x.sets, 'série', 'série', 'sérií')}</b>${iconBtn('plus', `${x.name}: přidat sérii`, `data-a="more" data-i="${i}" ${x.sets >= MAX_SETS ? 'disabled' : ''}`)}${i ? iconBtn('up', `Posunout ${x.name} výš`, `data-a="up" data-i="${i}"`) : ''}</div></section>`).join('')
+      || '<p class="muted">Přidej cviky, které v tenhle den cvičíš. Příště je najdeš připravené.</p>'
+  }
+  const api = openDialog({
+    title: plan ? plan.name : 'Nový tréninkový den', wide: true, extra: plan ? '<button type="button" class="btn txt danger" data-a="delPlan">Smazat den</button>' : '',
+    html: field('Název', 'name', old.name, {attrs: 'maxlength="40" autocomplete="off"'}) + `<div class="ex"></div><button type="button" class="btn" data-a="addEx">${icon('plus')}Přidat cvik</button>`,
+    beforeClose() { if (touched && !warned) { warned = true; api.error('Změny nejsou uložené. Dalším klepnutím na křížek je zahodíš.'); return false } },
+    async onSubmit(form) {
+      const name = form.elements.name.value.trim(); if (!name) throw new Invalid('Napiš název dne.', 'name')
+      await store.save('plans', id, {...old, name, exercises: ex}); toast(`${name}: uloženo.`)
+    },
+  })
+  const edit = f => d => { f(+d.i); touched = true; warned = false; api.error(''); draw() }
+  api.form.addEventListener('input', () => { touched = true; warned = false })
+  bind(api.form, {
+    addEx: () => pickExercise(ctx, e => edit(() => ex.push({exId: e.id, name: e.name, sets: 3}))({})),
+    del: edit(i => ex.splice(i, 1)), less: edit(i => ex[i].sets--), more: edit(i => ex[i].sets++), up: edit(i => ex.splice(i - 1, 0, ...ex.splice(i, 1))),
+    delPlan() { const {id: _, ...was} = plan; api.finish(); run(() => isReady(id) ? store.save('plans', id, {...was, hidden: true}) : store.remove('plans', id), `${plan.name}: den smazaný. Zapsané tréninky zůstaly.`, () => store.save('plans', id, was)) },
+  })
+  draw()
 }
 
 let shown = 20
 export function render(root, ctx) {
   const {store, day} = ctx, all = [...store.state.workouts].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1)
-  root.innerHTML = `<section class="w"><div class="head"><h1>Trénink</h1><button class="btn acc" data-a="new">${icon('plus')}Zapsat trénink</button></div>
-  ${all.length ? all.slice(0, shown).map(w => `<article class="wo"><div class="head"><h2>${esc(longDate(w.date))}</h2><span>${iconBtn('edit', 'Upravit trénink', `data-a="edit" data-id="${esc(w.id)}"`)}${iconBtn('trash', 'Smazat trénink', `data-a="del" data-id="${esc(w.id)}"`)}</span></div>
+  const plans = allPlans(store.state.plans), plan = d => plans.find(p => p.id === d.id)
+  root.innerHTML = `<section class="w"><div class="head"><h1>Trénink</h1><button class="btn" data-a="new">${icon('plus')}Volný trénink</button></div>
+  ${day === localDate() ? '' : `<p class="muted">Zapisuješ na ${esc(longDate(day))}.</p>`}
+  <ul class="rows plans">${plans.map(p => { const last = lastDone(all, p.id), open = all.some(w => w.planId === p.id && w.date === day), n = p.exercises.length
+    return `<li><div class="grow"><b>${esc(p.name)}</b><span>${n ? plural(n, 'cvik', 'cviky', 'cviků') : 'Zatím bez cviků'}${last ? `, naposledy ${dm(last)}` : ''}</span></div>${n || open ? `<button class="btn" data-a="start" data-id="${esc(p.id)}">${open ? 'Pokračovat' : 'Začít'}</button>${iconBtn('edit', `Upravit den ${p.name}`, `data-a="editPlan" data-id="${esc(p.id)}"`)}` : `<button class="btn" data-a="editPlan" data-id="${esc(p.id)}">Nastavit cviky</button>`}</li>` }).join('')}</ul>
+  <button class="btn txt" data-a="newPlan">${icon('plus')}Nový tréninkový den</button>
+  ${all.length ? all.slice(0, shown).map(w => `<article class="wo"><div class="head"><h2>${w.plan ? `${esc(w.plan)}, ` : ''}${esc(longDate(w.date))}</h2><span>${iconBtn('edit', 'Upravit trénink', `data-a="edit" data-id="${esc(w.id)}"`)}${iconBtn('trash', 'Smazat trénink', `data-a="del" data-id="${esc(w.id)}"`)}</span></div>
     <ul class="rows">${(w.exercises || []).map(e => { const t = topSet(e.sets), n = doneSets(e.sets); return `<li><div class="grow"><b>${esc(e.name)}</b><span>${n.map(setText).join(', ') || 'Bez zapsaných sérií'}</span></div><em>${t?.kg ? fmt(t.kg, 2) + ' kg' : ''}</em></li>` }).join('')}</ul></article>`).join('')
     + (all.length > shown ? `<button class="btn" data-a="more">Zobrazit starší (${fmt(all.length - shown)})</button>` : '')
     : '<p class="empty">Zatím žádný trénink. U každého cviku pak uvidíš, co jsi zvedal minule.</p>'}</section>`
   bind(root, {
+    start: d => openWorkout(ctx, all.find(w => w.planId === d.id && w.date === day), day, {plan: plan(d)}), editPlan: d => openPlan(ctx, plan(d)), newPlan: () => openPlan(ctx),
     new: () => openWorkout(ctx, null, day), edit: d => openWorkout(ctx, all.find(w => w.id === d.id)), more: () => { shown += 20; ctx.render() },
     del: d => { const {id, ...w} = all.find(x => x.id === d.id); run(() => store.remove('workouts', id), 'Trénink smazaný.', () => store.save('workouts', id, w)) },
   })

@@ -1,7 +1,7 @@
 // Jediné místo, které čte a zapisuje data.
 import {dayEntries} from './calc.js'
 
-export const LISTS = ['weights', 'workouts', 'days', 'foods', 'recipes', 'exercises', 'photos']
+export const LISTS = ['weights', 'workouts', 'days', 'foods', 'recipes', 'exercises', 'photos', 'plans']
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 
